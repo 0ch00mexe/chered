@@ -164,6 +164,7 @@ export interface CheredSettings {
   pomodoroLongBreakMin: number;
   enableStats: boolean;
   dailyGoal: number;
+  showStatusBarItem: boolean;
   defaultSort: SortMode;
   savedFilters: SavedFilter[];
   favorites: FavoriteItem[];
@@ -221,6 +222,7 @@ export const DEFAULT_SETTINGS: CheredSettings = {
   pomodoroLongBreakMin: 15,
   enableStats: true,
   dailyGoal: 5,
+  showStatusBarItem: false,
   defaultSort: "due",
   savedFilters: DEFAULT_FILTERS,
   favorites: [],

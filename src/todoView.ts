@@ -38,6 +38,7 @@ import {
   FilterEditorModal,
   MoveProjectModal,
   ProjectAppearanceModal,
+  RenameItemModal,
   renderNlpPreviewBadges,
 } from "./modals";
 
@@ -70,7 +71,8 @@ export interface CheredViewController {
   addTaskFromNaturalInput(
     rawText: string,
     fallbackFilePath: string,
-    section?: string
+    section?: string,
+    defaults?: { dueDate?: string; tag?: string }
   ): Promise<void>;
   addSubtaskFromNaturalInput(parentTask: TaskItem, rawText: string): Promise<void>;
   toggleTask(task: TaskItem): Promise<void>;
@@ -95,7 +97,20 @@ export interface CheredViewController {
   openWikilink(target: string, sourceFilePath: string): Promise<void>;
   createProject(kind: "file" | "folder", relName: string): Promise<void>;
   addSectionToProject(filePath: string, sectionName: string): Promise<void>;
+  renameSectionInProject(filePath: string, oldName: string, newName: string): Promise<void>;
+  deleteSectionInProject(
+    filePath: string,
+    sectionName: string,
+    mode: "keep-tasks" | "delete-tasks"
+  ): Promise<void>;
+  moveSectionInProject(
+    filePath: string,
+    sectionName: string,
+    direction: "prev" | "next"
+  ): Promise<void>;
   moveProjectNode(sourcePath: string, targetFolderPath: string): Promise<void>;
+  renameProjectNode(sourcePath: string, newName: string): Promise<void>;
+  trashProjectNode(sourcePath: string): Promise<void>;
   reorderProjectNodes(
     sourcePath: string,
     targetPath: string,
@@ -174,6 +189,22 @@ export class CheredView extends ItemView {
     this.render();
   }
 
+  handlePathRemapped(oldPath: string, newPath: string): void {
+    if (this.nav.kind !== "project") return;
+    if (this.nav.path === oldPath) {
+      this.nav = { ...this.nav, path: newPath };
+    } else if (this.nav.path.startsWith(`${oldPath}/`)) {
+      this.nav = { ...this.nav, path: `${newPath}${this.nav.path.slice(oldPath.length)}` };
+    }
+  }
+
+  handlePathDeleted(deletedPath: string): void {
+    if (this.nav.kind !== "project") return;
+    if (this.nav.path === deletedPath || this.nav.path.startsWith(`${deletedPath}/`)) {
+      this.nav = { kind: "today" };
+    }
+  }
+
   /** Lightweight update on Pomodoro tick so we don't re-render the whole view every second */
   updatePomodoroUI(snap: PomodoroSnapshot): void {
     if (this.pomodoroTopTimeEl) {
@@ -249,6 +280,14 @@ export class CheredView extends ItemView {
     if (!this.focusMode) {
       const sidebar = layout.createDiv({ cls: "ch-sidebar" });
       this.renderSidebar(sidebar, allTasks, activeTasks, settings, now);
+
+      if (this.sidebarOpenMobile) {
+        const backdrop = layout.createDiv({ cls: "ch-sidebar-backdrop" });
+        backdrop.addEventListener("click", () => {
+          this.sidebarOpenMobile = false;
+          this.render();
+        });
+      }
     }
 
     const main = layout.createDiv({ cls: "ch-main" });
@@ -288,9 +327,13 @@ export class CheredView extends ItemView {
 
     left.createSpan({ text: "~/chered_", cls: "ch-term-brand" });
     left.createSpan({
+      text: `v${this.controller.getVersion()}`,
+      cls: "ch-term-ver",
+    });
+    left.createSpan({
       text: `${this.controller.getRootFolder()}/`,
       cls: "ch-term-path",
-      attr: { title: `Песочница: ${this.controller.getRootFolder()}/` },
+      attr: { title: `Песочница: ${this.controller.getRootFolder()}/ · 100% оффлайн` },
     });
 
     const right = bar.createDiv({ cls: "ch-term-right" });
@@ -383,11 +426,6 @@ export class CheredView extends ItemView {
     const rIc = refBtn.createSpan({ cls: "ch-mini-icon" });
     setIcon(rIc, "refresh-cw");
     refBtn.addEventListener("click", () => void this.controller.refreshData());
-
-    right.createSpan({
-      text: `OFFLINE / v${this.controller.getVersion()}`,
-      cls: "ch-term-meta",
-    });
   }
 
   // ==================== STANDALONE POMODORO DOCK ====================
@@ -947,6 +985,38 @@ export class CheredView extends ItemView {
               ).open();
             })
         );
+        menu.addItem((item) =>
+          item
+            .setTitle("Переименовать...")
+            .setIcon("pencil")
+            .onClick(() => {
+              new RenameItemModal(
+                this.app,
+                isFolder ? "Переименовать папку" : "Переименовать проект",
+                "Новое имя",
+                node.name,
+                async (newName) => {
+                  await this.controller.renameProjectNode(node.path, newName);
+                }
+              ).open();
+            })
+        );
+        menu.addItem((item) =>
+          item
+            .setTitle("Удалить в корзину")
+            .setIcon("trash-2")
+            .onClick(() => {
+              new ConfirmActionModal(
+                this.app,
+                isFolder ? "Удалить папку" : "Удалить проект",
+                `Переместить «${node.name}» в корзину?`,
+                "В корзину",
+                async () => {
+                  await this.controller.trashProjectNode(node.path);
+                }
+              ).open();
+            })
+        );
         menu.showAtMouseEvent(ev);
       };
 
@@ -1455,10 +1525,18 @@ export class CheredView extends ItemView {
         this.nav.kind === "project" && !this.nav.isFolder
           ? this.nav.path
           : this.controller.getInboxPath();
+      const defaults: { dueDate?: string; tag?: string } = {};
+      if (this.nav.kind === "today") {
+        defaults.dueDate = formatDateISO(startOfDay(new Date()));
+      } else if (this.nav.kind === "upcoming" && this.selectedUpcomingDate) {
+        defaults.dueDate = this.selectedUpcomingDate;
+      } else if (this.nav.kind === "tag") {
+        defaults.tag = this.nav.tag;
+      }
       this.quickInputValue = "";
       input.value = "";
       preview.empty();
-      await this.controller.addTaskFromNaturalInput(text, fallbackPath);
+      await this.controller.addTaskFromNaturalInput(text, fallbackPath, undefined, defaults);
     };
 
     input.addEventListener("keydown", (ev) => {
@@ -1558,6 +1636,48 @@ export class CheredView extends ItemView {
       return;
     }
 
+    // === PROJECT FILE LIST VIEW WITH SECTIONS (##) — render BEFORE empty-state check so empty sections stay visible & editable! ===
+    if (activeProjectFile && (this.nav.kind === "project" || this.nav.kind === "inbox")) {
+      const sections = this.controller.getSectionsForFile(activeProjectFile);
+      if (sections.length > 0) {
+        const unsectioned = this.sortTasks(searched.filter((t) => !t.section));
+        if (unsectioned.length > 0) {
+          const list = host.createDiv({ cls: "ch-task-list" });
+          this.renderTaskListWithSubtasks(list, unsectioned, allTasks, settings, now, true);
+        }
+        for (let sIdx = 0; sIdx < sections.length; sIdx++) {
+          const sec = sections[sIdx];
+          const secTasks = this.sortTasks(searched.filter((t) => t.section === sec));
+          const secHead = host.createDiv({ cls: "ch-group-header ch-section-dropzone" });
+          secHead.createSpan({ text: `// ${sec} · ${secTasks.length}` });
+
+          const secActions = secHead.createDiv({ cls: "ch-section-head-actions" });
+          const secMenuBtn = secActions.createEl("button", {
+            cls: "ch-icon-btn",
+            attr: { "aria-label": "Действия раздела", title: "Управление разделом" },
+          });
+          setIcon(secMenuBtn, "more-horizontal");
+          secMenuBtn.addEventListener("click", (ev) =>
+            this.openSectionMenu(ev, activeProjectFile, sec, sIdx, sections.length, secTasks.length)
+          );
+          secHead.addEventListener("contextmenu", (ev) =>
+            this.openSectionMenu(ev, activeProjectFile, sec, sIdx, sections.length, secTasks.length)
+          );
+
+          this.attachTaskDropTarget(secHead, async (task) => {
+            await this.controller.moveTaskToFileAndSection(task, activeProjectFile, sec);
+          });
+          const list = host.createDiv({ cls: "ch-task-list" });
+          if (secTasks.length === 0) {
+            list.createDiv({ text: "Нет задач в разделе", cls: "ch-empty-section-hint" });
+          } else {
+            this.renderTaskListWithSubtasks(list, secTasks, allTasks, settings, now, true);
+          }
+        }
+        return;
+      }
+    }
+
     if (searched.length === 0) {
       const empty = host.createDiv({ cls: "ch-empty-state" });
       empty.createDiv({
@@ -1595,29 +1715,6 @@ export class CheredView extends ItemView {
         this.renderTaskListWithSubtasks(list, todayOnly, allTasks, settings, now, false);
       }
       return;
-    }
-
-    // === PROJECT FILE LIST VIEW WITH SECTIONS (##) ===
-    if (activeProjectFile && this.nav.kind === "project") {
-      const sections = this.controller.getSectionsForFile(activeProjectFile);
-      if (sections.length > 0) {
-        const unsectioned = this.sortTasks(searched.filter((t) => !t.section));
-        if (unsectioned.length > 0) {
-          const list = host.createDiv({ cls: "ch-task-list" });
-          this.renderTaskListWithSubtasks(list, unsectioned, allTasks, settings, now, true);
-        }
-        for (const sec of sections) {
-          const secTasks = this.sortTasks(searched.filter((t) => t.section === sec));
-          const secHead = host.createDiv({ cls: "ch-group-header ch-section-dropzone" });
-          secHead.createSpan({ text: `// ${sec} · ${secTasks.length}` });
-          this.attachTaskDropTarget(secHead, async (task) => {
-            await this.controller.moveTaskToFileAndSection(task, activeProjectFile, sec);
-          });
-          const list = host.createDiv({ cls: "ch-task-list" });
-          this.renderTaskListWithSubtasks(list, secTasks, allTasks, settings, now, true);
-        }
-        return;
-      }
     }
 
     // === STANDARD LIST ===
@@ -1731,7 +1828,37 @@ export class CheredView extends ItemView {
 
       const colHead = colEl.createDiv({ cls: "ch-kanban-col-header" });
       colHead.createSpan({ text: `// ${col.label}`, cls: "ch-kanban-col-title" });
-      colHead.createSpan({ text: String(colTasks.length), cls: "ch-nav-count" });
+      const colRight = colHead.createDiv({ cls: "ch-kanban-col-right" });
+      colRight.createSpan({ text: String(colTasks.length), cls: "ch-nav-count" });
+
+      if (col.section) {
+        const secIdx = sections.indexOf(col.section);
+        const colMenuBtn = colRight.createEl("button", {
+          cls: "ch-icon-btn",
+          attr: { "aria-label": "Действия раздела", title: "Управление разделом" },
+        });
+        setIcon(colMenuBtn, "more-horizontal");
+        colMenuBtn.addEventListener("click", (ev) =>
+          this.openSectionMenu(
+            ev,
+            filePath,
+            col.section,
+            secIdx,
+            sections.length,
+            colTasks.length
+          )
+        );
+        colHead.addEventListener("contextmenu", (ev) =>
+          this.openSectionMenu(
+            ev,
+            filePath,
+            col.section,
+            secIdx,
+            sections.length,
+            colTasks.length
+          )
+        );
+      }
 
       const cardsWrap = colEl.createDiv({ cls: "ch-kanban-cards" });
       for (const task of colTasks) {
@@ -2427,6 +2554,93 @@ export class CheredView extends ItemView {
       }
     }
     return 0;
+  }
+
+  private openSectionMenu(
+    ev: MouseEvent,
+    filePath: string,
+    sectionName: string,
+    secIdx: number,
+    totalSections: number,
+    taskCount: number
+  ): void {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const menu = new Menu();
+
+    menu.addItem((item) =>
+      item
+        .setTitle("Переименовать раздел...")
+        .setIcon("pencil")
+        .onClick(() => {
+          new RenameItemModal(
+            this.app,
+            "Переименовать раздел",
+            "Новое название (##)",
+            sectionName,
+            async (newName) => {
+              await this.controller.renameSectionInProject(filePath, sectionName, newName);
+            }
+          ).open();
+        })
+    );
+
+    if (secIdx > 0) {
+      menu.addItem((item) =>
+        item
+          .setTitle("Сдвинуть влево / вверх")
+          .setIcon("arrow-left")
+          .onClick(
+            () => void this.controller.moveSectionInProject(filePath, sectionName, "prev")
+          )
+      );
+    }
+
+    if (secIdx >= 0 && secIdx < totalSections - 1) {
+      menu.addItem((item) =>
+        item
+          .setTitle("Сдвинуть вправо / вниз")
+          .setIcon("arrow-right")
+          .onClick(
+            () => void this.controller.moveSectionInProject(filePath, sectionName, "next")
+          )
+      );
+    }
+
+    menu.addItem((item) =>
+      item
+        .setTitle("Удалить раздел (сохранить задачи)")
+        .setIcon("folder-minus")
+        .onClick(
+          () =>
+            void this.controller.deleteSectionInProject(filePath, sectionName, "keep-tasks")
+        )
+    );
+
+    menu.addItem((item) =>
+      item
+        .setTitle("Удалить раздел и его задачи")
+        .setIcon("trash-2")
+        .onClick(() => {
+          new ConfirmActionModal(
+            this.app,
+            "Удалить раздел и задачи",
+            taskCount > 0
+              ? `Удалить раздел «${sectionName}» вместе со всеми задачами (${taskCount}) внутри? Действие можно отменить через Undo.`
+              : `Удалить пустой раздел «${sectionName}»?`,
+            "Удалить",
+            async () => {
+              await this.controller.deleteSectionInProject(
+                filePath,
+                sectionName,
+                "delete-tasks"
+              );
+            }
+          ).open();
+        })
+    );
+
+    menu.showAtMouseEvent(ev);
   }
 
   private openEditModal(task: TaskItem): void {

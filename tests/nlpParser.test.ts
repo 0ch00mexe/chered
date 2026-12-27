@@ -121,4 +121,11 @@ describe("Russian + English NLP Quick Input parser", () => {
     // Plain checkbox without dates/reminders is left untouched
     expect(tryParseInlineCheckboxLine("- [ ] Просто заметка без даты", NOW)).toBeNull();
   });
+
+  it("supports dot-separated time like 'в 19.30' for mobile Russian keyboards", () => {
+    const r = parseQuickInput("Позвонить завтра в 19.30", NOW);
+    expect(r.title).toBe("Позвонить");
+    expect(r.dueDate).toBe("2026-12-27");
+    expect(r.dueTime).toBe("19:30");
+  });
 });

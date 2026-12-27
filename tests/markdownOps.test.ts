@@ -7,8 +7,11 @@ import {
 import {
   appendSectionHeading,
   appendSubtaskUnderParent,
+  deleteSectionInMarkdown,
   insertBlockUnderSection,
+  moveSectionInMarkdown,
   removeTaskSubtree,
+  renameSectionInMarkdown,
   reorderTaskInMarkdown,
   replaceTaskAndDescription,
 } from "../src/markdownOps";
@@ -142,5 +145,38 @@ describe("v2.0 Markdown ops, subtasks, descriptions, sections, wikilinks & undo"
     expect(undo.popById(r1.id)?.label).toBe("A");
     expect(undo.pop()?.id).toBe(r2.id);
     expect(undo.size()).toBe(0);
+  });
+
+  it("renames, reorders, and deletes sections (both keep-tasks and delete-tasks)", () => {
+    // Rename section
+    const renamed = renameSectionInMarkdown(SAMPLE_MD, "В работе", "Активно");
+    expect(parseSectionsFromMarkdown(renamed)).toEqual(["Бэклог", "Активно", "Готово"]);
+
+    // Reject duplicate section rename
+    expect(() => renameSectionInMarkdown(SAMPLE_MD, "В работе", "бэклог")).toThrow();
+
+    // Move section left/prev
+    const moved = moveSectionInMarkdown(SAMPLE_MD, "В работе", "prev");
+    expect(parseSectionsFromMarkdown(moved)).toEqual(["В работе", "Бэклог", "Готово"]);
+    const movedTasks = parseTasksFromMarkdown(moved, "Tasks/Проект.md", "Tasks");
+    expect(movedTasks[0].title).toBe("Настроить мониторинг");
+    expect(movedTasks[0].section).toBe("В работе");
+
+    // Delete section keeping tasks
+    const kept = deleteSectionInMarkdown(SAMPLE_MD, "В работе", "keep-tasks");
+    expect(parseSectionsFromMarkdown(kept)).toEqual(["Бэклог", "Готово"]);
+    expect(kept).toContain("Настроить мониторинг");
+
+    // Delete section AND tasks
+    const purged = deleteSectionInMarkdown(SAMPLE_MD, "В работе", "delete-tasks");
+    expect(parseSectionsFromMarkdown(purged)).toEqual(["Бэклог", "Готово"]);
+    expect(purged).not.toContain("Настроить мониторинг");
+  });
+
+  it("does not misparse #anchors inside Markdown URLs as task tags", () => {
+    const md = "- [ ] Прочитать [документацию](https://example.com/docs#section-1) #учёба";
+    const tasks = parseTasksFromMarkdown(md, "Tasks/Inbox.md", "Tasks");
+    expect(tasks[0].tags).toEqual(["учёба"]);
+    expect(tasks[0].title).toContain("https://example.com/docs#section-1");
   });
 });

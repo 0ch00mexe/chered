@@ -283,6 +283,134 @@ export function appendSectionHeading(content: string, sectionName: string): stri
   return [...prefix, `## ${clean}`, ""].join("\n");
 }
 
+interface SectionSpan {
+  name: string;
+  start: number;
+  end: number; // exclusive
+}
+
+function collectH2SectionSpans(lines: string[]): SectionSpan[] {
+  const spans: SectionSpan[] = [];
+  let inFrontmatter = false;
+  let inFence = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (i === 0 && l.trim() === "---") {
+      inFrontmatter = true;
+      continue;
+    }
+    if (inFrontmatter) {
+      if (l.trim() === "---" || l.trim() === "...") inFrontmatter = false;
+      continue;
+    }
+    if (/^\s*(`{3,}|~{3,})/.test(l)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+
+    const m = SECTION_H2_RE.exec(l);
+    if (m) {
+      if (spans.length > 0) {
+        spans[spans.length - 1].end = i;
+      }
+      spans.push({ name: m[1].trim(), start: i, end: lines.length });
+    } else if (/^#\s+/.test(l) && spans.length > 0) {
+      // H1 closes previous H2 span
+      spans[spans.length - 1].end = i;
+    }
+  }
+  return spans;
+}
+
+/**
+ * Rename a `## Section` heading cleanly, preventing duplicate names.
+ */
+export function renameSectionInMarkdown(
+  content: string,
+  oldName: string,
+  newName: string
+): string {
+  const cleanOld = oldName.trim().toLowerCase();
+  const cleanNew = newName.replace(/[\r\n#]+/g, " ").trim();
+  if (!cleanOld || !cleanNew) return content;
+
+  const lines = content.split(/\r?\n/);
+  const spans = collectH2SectionSpans(lines);
+  const target = spans.find((s) => s.name.toLowerCase() === cleanOld);
+  if (!target) return content;
+
+  // Reject collision with a different existing section
+  const duplicate = spans.find(
+    (s) => s !== target && s.name.toLowerCase() === cleanNew.toLowerCase()
+  );
+  if (duplicate) {
+    throw new Error(`Раздел «${cleanNew}» уже существует в этом файле.`);
+  }
+
+  lines[target.start] = `## ${cleanNew}`;
+  return lines.join("\n");
+}
+
+/**
+ * Delete a `## Section` heading:
+ * - "keep-tasks": removes ONLY the `##` heading line, preserving all tasks safely.
+ * - "delete-tasks": removes the `##` heading and everything inside the section.
+ */
+export function deleteSectionInMarkdown(
+  content: string,
+  sectionName: string,
+  mode: "keep-tasks" | "delete-tasks"
+): string {
+  const clean = sectionName.trim().toLowerCase();
+  if (!clean) return content;
+
+  const lines = content.split(/\r?\n/);
+  const spans = collectH2SectionSpans(lines);
+  const target = spans.find((s) => s.name.toLowerCase() === clean);
+  if (!target) return content;
+
+  if (mode === "keep-tasks") {
+    lines.splice(target.start, 1);
+  } else {
+    lines.splice(target.start, target.end - target.start);
+  }
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
+/**
+ * Move an entire `## Section` block (heading + tasks) one slot left/up or right/down.
+ */
+export function moveSectionInMarkdown(
+  content: string,
+  sectionName: string,
+  direction: "prev" | "next"
+): string {
+  const clean = sectionName.trim().toLowerCase();
+  const lines = content.split(/\r?\n/);
+  const spans = collectH2SectionSpans(lines);
+  const idx = spans.findIndex((s) => s.name.toLowerCase() === clean);
+  if (idx < 0) return content;
+
+  const swapIdx = direction === "prev" ? idx - 1 : idx + 1;
+  if (swapIdx < 0 || swapIdx >= spans.length) return content;
+
+  const first = spans[Math.min(idx, swapIdx)];
+  const second = spans[Math.max(idx, swapIdx)];
+  // Only swap contiguous H2 spans (between first.start and second.end)
+  if (first.end !== second.start) return content;
+
+  const blockA = lines.slice(first.start, first.end);
+  const blockB = lines.slice(second.start, second.end);
+  // Ensure trailing newline separation between swapped blocks
+  if (blockB.length > 0 && blockB[blockB.length - 1].trim() !== "") {
+    blockB.push("");
+  }
+  lines.splice(first.start, second.end - first.start, ...blockB, ...blockA);
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
 /**
  * Reorder a task's full subtree block before or after a target task inside the same file.
  * Blocks moving a task into its own descendant subtree.

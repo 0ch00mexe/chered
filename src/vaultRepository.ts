@@ -23,10 +23,13 @@ import {
 import {
   appendSectionHeading,
   appendSubtaskUnderParent,
+  deleteSectionInMarkdown,
   insertBlockUnderSection,
   locateTaskLine,
+  moveSectionInMarkdown,
   reindentBlock,
   removeTaskSubtree,
+  renameSectionInMarkdown,
   reorderTaskInMarkdown,
   replaceTaskAndDescription,
 } from "./markdownOps";
@@ -372,6 +375,52 @@ export class VaultTaskRepository {
     return newPath;
   }
 
+  /**
+   * Rename a project file (.md) or subfolder strictly inside `rootFolder`.
+   */
+  async renameProjectNode(sourcePath: string, rawNewName: string): Promise<string> {
+    const root = this.getRootFolder();
+    const safeSource = assertPathInsideRoot(sourcePath, root, false);
+    if (safeSource === root) {
+      throw new Error("Нельзя переименовать корневую папку задач.");
+    }
+
+    const abs = this.app.vault.getAbstractFileByPath(safeSource);
+    if (!abs) throw new Error("Файл или папка не найдены.");
+
+    const isFile = abs instanceof TFile;
+    const cleanBase = sanitizeSegmentName(rawNewName.replace(/\.md$/i, ""));
+    const parentIdx = safeSource.lastIndexOf("/");
+    const parentDir = parentIdx > 0 ? safeSource.slice(0, parentIdx) : root;
+    const newPath = assertPathInsideRoot(
+      `${parentDir}/${cleanBase}${isFile ? ".md" : ""}`,
+      root,
+      isFile
+    );
+
+    if (newPath === safeSource) return safeSource;
+    if (this.app.vault.getAbstractFileByPath(newPath)) {
+      throw new Error(`Объект «${cleanBase}» уже существует в этой папке.`);
+    }
+
+    await this.app.fileManager.renameFile(abs, newPath);
+    return newPath;
+  }
+
+  /**
+   * Move a project file or folder safely into Obsidian/system Trash (strictly inside `rootFolder`).
+   */
+  async trashProjectNode(sourcePath: string): Promise<void> {
+    const root = this.getRootFolder();
+    const safeSource = assertPathInsideRoot(sourcePath, root, false);
+    if (safeSource === root) {
+      throw new Error("Нельзя удалить корневую папку задач.");
+    }
+    const abs = this.app.vault.getAbstractFileByPath(safeSource);
+    if (!abs) return;
+    await this.app.vault.trash(abs, true);
+  }
+
   async addSectionToProject(filePath: string, sectionName: string): Promise<void> {
     const root = this.getRootFolder();
     const safePath = assertPathInsideRoot(filePath, root, true);
@@ -383,6 +432,53 @@ export class VaultTaskRepository {
     if (!clean) throw new Error("Укажите название раздела.");
 
     await this.app.vault.process(file, (content) => appendSectionHeading(content, clean));
+  }
+
+  async renameSectionInProject(
+    filePath: string,
+    oldName: string,
+    newName: string
+  ): Promise<void> {
+    const root = this.getRootFolder();
+    const safePath = assertPathInsideRoot(filePath, root, true);
+    const file = this.app.vault.getAbstractFileByPath(safePath);
+    if (!(file instanceof TFile)) throw new Error("Файл проекта не найден.");
+    const cleanNew = newName.replace(/[\r\n#]+/g, " ").trim();
+    if (!cleanNew) throw new Error("Укажите новое название раздела.");
+
+    await this.app.vault.process(file, (content) =>
+      renameSectionInMarkdown(content, oldName, cleanNew)
+    );
+  }
+
+  async deleteSectionInProject(
+    filePath: string,
+    sectionName: string,
+    mode: "keep-tasks" | "delete-tasks"
+  ): Promise<void> {
+    const root = this.getRootFolder();
+    const safePath = assertPathInsideRoot(filePath, root, true);
+    const file = this.app.vault.getAbstractFileByPath(safePath);
+    if (!(file instanceof TFile)) throw new Error("Файл проекта не найден.");
+
+    await this.app.vault.process(file, (content) =>
+      deleteSectionInMarkdown(content, sectionName, mode)
+    );
+  }
+
+  async moveSectionInProject(
+    filePath: string,
+    sectionName: string,
+    direction: "prev" | "next"
+  ): Promise<void> {
+    const root = this.getRootFolder();
+    const safePath = assertPathInsideRoot(filePath, root, true);
+    const file = this.app.vault.getAbstractFileByPath(safePath);
+    if (!(file instanceof TFile)) throw new Error("Файл проекта не найден.");
+
+    await this.app.vault.process(file, (content) =>
+      moveSectionInMarkdown(content, sectionName, direction)
+    );
   }
 
   async addTask(targetFilePath: string, payload: NewTaskPayload): Promise<void> {

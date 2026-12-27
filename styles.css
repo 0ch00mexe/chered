@@ -85,16 +85,22 @@
 
 /* === Terminal Top Status Bar === */
 .ch-term-bar {
-  height: 42px;
-  min-height: 42px;
+  min-height: 40px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 14px;
+  flex-wrap: wrap;
+  padding: 4px 16px;
   background: var(--ch-bg-subtle);
   border-bottom: 1px solid var(--ch-border-subtle);
   font-family: var(--ch-mono);
-  gap: 10px;
+  gap: 8px;
+}
+
+.ch-term-ver {
+  font-size: 10.5px;
+  color: var(--ch-text-muted);
+  letter-spacing: 0.06em;
 }
 
 .ch-term-left,
@@ -393,11 +399,18 @@
   max-width: 290px;
   background: var(--ch-bg-subtle);
   border-right: 1px solid var(--ch-border-subtle);
-  padding: 12px 10px;
+  padding: 12px 10px calc(72px + env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.ch-sidebar-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  background: rgba(0, 0, 0, 0.45);
 }
 
 .ch-nav-group {
@@ -546,13 +559,13 @@
   color: var(--ch-text-primary) !important;
 }
 
-/* === Main Canvas (subtle 24px dot grid) === */
+/* === Main Canvas (subtle 24px dot grid, safe clearance for Obsidian bottom bars) === */
 .ch-main {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 20px 28px;
+  padding: 18px 24px calc(84px + env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
   gap: 16px;
   background-color: var(--ch-bg-canvas);
@@ -796,7 +809,23 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding-bottom: 32px;
+  padding-bottom: 48px;
+}
+
+.ch-section-head-actions,
+.ch-kanban-col-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ch-empty-section-hint {
+  font-family: var(--ch-mono);
+  font-size: 11.5px;
+  color: var(--ch-text-muted);
+  padding: 8px 10px;
+  border: 1px dashed var(--ch-border-subtle);
+  border-radius: 4px;
 }
 
 .ch-group-header {
@@ -1594,7 +1623,7 @@
   }
 
   .ch-main {
-    padding: 14px;
+    padding: 14px 14px calc(96px + env(safe-area-inset-bottom, 0px));
   }
 
   .ch-task-actions {

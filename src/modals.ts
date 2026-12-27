@@ -887,6 +887,75 @@ export class CreateProjectModal extends Modal {
   }
 }
 
+/**
+ * Reusable modal to rename a section (`##`), project file, or folder.
+ */
+export class RenameItemModal extends Modal {
+  private value: string;
+
+  constructor(
+    app: App,
+    private readonly headingText: string,
+    private readonly fieldLabel: string,
+    initialValue: string,
+    private readonly onSave: (newValue: string) => Promise<void>
+  ) {
+    super(app);
+    this.value = initialValue;
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.addClass("ch-modal");
+
+    contentEl.createEl("h3", { text: `// ${this.headingText.toLowerCase()}` });
+
+    new Setting(contentEl).setName(this.fieldLabel).addText((t) => {
+      t.setValue(this.value);
+      t.inputEl.addClass("ch-full-input");
+      t.onChange((v) => (this.value = v));
+      t.inputEl.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          void this.submit();
+        }
+      });
+      window.setTimeout(() => {
+        t.inputEl.focus();
+        t.inputEl.select();
+      }, 20);
+    });
+
+    const footer = contentEl.createDiv({ cls: "ch-modal-actions" });
+    const cancelBtn = footer.createEl("button", { text: "Отмена", cls: "ch-btn" });
+    cancelBtn.addEventListener("click", () => this.close());
+    const okBtn = footer.createEl("button", {
+      text: "Сохранить",
+      cls: "ch-btn ch-btn-primary",
+    });
+    okBtn.addEventListener("click", () => void this.submit());
+  }
+
+  private async submit(): Promise<void> {
+    const clean = sanitizeUserText(this.value, 100);
+    if (!clean) {
+      new Notice("Название не может быть пустым.");
+      return;
+    }
+    try {
+      await this.onSave(clean);
+      this.close();
+    } catch (err) {
+      new Notice(err instanceof Error ? err.message : "Ошибка переименования.");
+    }
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}
+
 export class ConfirmActionModal extends Modal {
   constructor(
     app: App,

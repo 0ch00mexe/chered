@@ -233,9 +233,9 @@ export function parseQuickInput(rawInput: string, now: Date = new Date()): Parse
     text = stripMatch(text, relTimeMatch);
   }
 
-  // 7. Explicit time ("в 19:00", "в 9:30", "в 19 часов", "at 14:00", "утром", "днём", "вечером", "ночью")
+  // 7. Explicit time ("в 19:00", "в 19.30", "в 9:30", "в 19 часов", "at 14:00", "утром", "днём", "вечером", "ночью")
   if (!dueTime) {
-    const explicitTimeRe = /(?:^|\s)(?:в|к|at)\s+(\d{1,2}):(\d{2})(?=$|\s|[,.!?])/iu;
+    const explicitTimeRe = /(?:^|\s)(?:в|к|at)\s+(\d{1,2})[:.](\d{2})(?=$|\s|[,.!?])/iu;
     const tm = explicitTimeRe.exec(text);
     if (tm) {
       const h = Number(tm[1]);

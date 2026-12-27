@@ -180,6 +180,19 @@ export class CheredSettingTab extends PluginSettingTab {
         });
       });
 
+    new Setting(containerEl)
+      .setName("Показывать счётчик в нижней строке состояния Obsidian")
+      .setDesc(
+        "По умолчанию выключено, чтобы не мешать датчикам Obsidian и других плагинов (таймер Помодоро показывается только когда запущен)."
+      )
+      .addToggle((toggle) => {
+        toggle.setValue(this.host.settings.showStatusBarItem);
+        toggle.onChange(async (v) => {
+          this.host.settings.showStatusBarItem = v;
+          await this.host.saveSettings(false);
+        });
+      });
+
     // === Privacy & Security ===
     containerEl.createEl("h3", { text: "// приватность" });
 

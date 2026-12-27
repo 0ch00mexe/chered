@@ -514,6 +514,21 @@ export default class CheredPlugin extends Plugin implements CheredViewController
 
   private updateStatusBar(): void {
     if (!this.statusBarEl) return;
+    const pomo = this.pomodoro?.getSnapshot();
+    const showPomoOnly = !this.settings.showStatusBarItem && Boolean(pomo?.running);
+
+    if (!this.settings.showStatusBarItem && !showPomoOnly) {
+      this.statusBarEl.style.display = "none";
+      this.statusBarEl.setText("");
+      return;
+    }
+
+    this.statusBarEl.style.display = "";
+    if (showPomoOnly && pomo) {
+      this.statusBarEl.setText(`chered ${formatTimerMMSS(pomo.remainingSec)}`);
+      return;
+    }
+
     const now = new Date();
     const todayISO = formatDateISO(now);
     const active = this.cachedTasks.filter((t) => !t.completed);
@@ -531,9 +546,8 @@ export default class CheredPlugin extends Plugin implements CheredViewController
     if (remToday > 0) {
       parts.push(`rem:${remToday}`);
     }
-    const pomo = this.pomodoro?.getSnapshot();
     if (pomo?.running) {
-      parts.push(`${formatTimerMMSS(pomo.remainingSec)}`);
+      parts.push(formatTimerMMSS(pomo.remainingSec));
     }
     this.statusBarEl.setText(parts.join(" · "));
   }
@@ -637,7 +651,8 @@ export default class CheredPlugin extends Plugin implements CheredViewController
   async addTaskFromNaturalInput(
     rawText: string,
     fallbackFilePath: string,
-    section?: string
+    section?: string,
+    defaults?: { dueDate?: string; tag?: string }
   ): Promise<void> {
     await this.repo.ensureRootAndInbox();
     const parsed = parseQuickInput(rawText, new Date());
@@ -646,15 +661,21 @@ export default class CheredPlugin extends Plugin implements CheredViewController
       return;
     }
 
+    const finalDueDate = parsed.dueDate ?? defaults?.dueDate ?? null;
+    const tags = [...parsed.tags];
+    if (defaults?.tag && !tags.includes(defaults.tag.toLowerCase())) {
+      tags.push(defaults.tag.toLowerCase());
+    }
+
     const targetPath = this.repo.resolveProjectPath(parsed.projectHint, fallbackFilePath);
     await this.repo.addTask(targetPath, {
       title: parsed.title,
       priority: parsed.priority,
-      dueDate: parsed.dueDate,
+      dueDate: finalDueDate,
       dueTime: parsed.dueTime,
       reminders: parsed.reminders,
       recurrence: parsed.recurrence,
-      tags: parsed.tags,
+      tags,
       section,
     });
     await this.refreshAll();
@@ -819,9 +840,56 @@ export default class CheredPlugin extends Plugin implements CheredViewController
   }
 
   async addSectionToProject(filePath: string, sectionName: string): Promise<void> {
+    const snap = await this.repo.snapshotFile(filePath);
     await this.repo.addSectionToProject(filePath, sectionName);
     await this.refreshAll();
+    if (snap) {
+      this.undoManager.push(`Раздел «${sectionName}» добавлен`, [snap]);
+    }
     new Notice(`Раздел «${sectionName}» добавлен.`);
+  }
+
+  async renameSectionInProject(
+    filePath: string,
+    oldName: string,
+    newName: string
+  ): Promise<void> {
+    const snap = await this.repo.snapshotFile(filePath);
+    await this.repo.renameSectionInProject(filePath, oldName, newName);
+    await this.refreshAll();
+    if (snap) {
+      const label = `Раздел переименован в «${newName}»`;
+      const rec = this.undoManager.push(label, [snap]);
+      this.showUndoNotice(label, rec.id);
+    }
+  }
+
+  async deleteSectionInProject(
+    filePath: string,
+    sectionName: string,
+    mode: "keep-tasks" | "delete-tasks"
+  ): Promise<void> {
+    const snap = await this.repo.snapshotFile(filePath);
+    await this.repo.deleteSectionInProject(filePath, sectionName, mode);
+    await this.refreshAll();
+    if (snap) {
+      const label = `Раздел «${sectionName}» удалён`;
+      const rec = this.undoManager.push(label, [snap]);
+      this.showUndoNotice(label, rec.id);
+    }
+  }
+
+  async moveSectionInProject(
+    filePath: string,
+    sectionName: string,
+    direction: "prev" | "next"
+  ): Promise<void> {
+    const snap = await this.repo.snapshotFile(filePath);
+    await this.repo.moveSectionInProject(filePath, sectionName, direction);
+    await this.refreshAll();
+    if (snap) {
+      this.undoManager.push(`Раздел «${sectionName}» перемещён`, [snap]);
+    }
   }
 
   async moveProjectNode(sourcePath: string, targetFolderPath: string): Promise<void> {
@@ -829,12 +897,60 @@ export default class CheredPlugin extends Plugin implements CheredViewController
       const newPath = await this.repo.moveProjectNode(sourcePath, targetFolderPath);
       if (newPath !== sourcePath) {
         this.remapMovedPathsInSettings(sourcePath, newPath);
+        this.notifyViewsPathRemapped(sourcePath, newPath);
         await this.saveSettings(false);
         await this.refreshAll();
         new Notice("Перемещено.");
       }
     } catch (err) {
       new Notice(err instanceof Error ? err.message : "Ошибка перемещения.");
+    }
+  }
+
+  async renameProjectNode(sourcePath: string, newName: string): Promise<void> {
+    const newPath = await this.repo.renameProjectNode(sourcePath, newName);
+    if (newPath !== sourcePath) {
+      this.remapMovedPathsInSettings(sourcePath, newPath);
+      this.notifyViewsPathRemapped(sourcePath, newPath);
+      await this.saveSettings(false);
+      await this.refreshAll();
+      new Notice("Переименовано.");
+    }
+  }
+
+  async trashProjectNode(sourcePath: string): Promise<void> {
+    await this.repo.trashProjectNode(sourcePath);
+    this.removeDeletedPathFromSettings(sourcePath);
+    this.notifyViewsPathDeleted(sourcePath);
+    await this.saveSettings(false);
+    await this.refreshAll();
+    new Notice("Перемещено в корзину.");
+  }
+
+  private notifyViewsPathRemapped(oldPath: string, newPath: string): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHERED)) {
+      if (leaf.view instanceof CheredView) {
+        leaf.view.handlePathRemapped(oldPath, newPath);
+      }
+    }
+  }
+
+  private notifyViewsPathDeleted(deletedPath: string): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHERED)) {
+      if (leaf.view instanceof CheredView) {
+        leaf.view.handlePathDeleted(deletedPath);
+      }
+    }
+  }
+
+  private removeDeletedPathFromSettings(deletedPath: string): void {
+    const matches = (p: string) => p === deletedPath || p.startsWith(`${deletedPath}/`);
+    this.settings.projectOrder = this.settings.projectOrder.filter((p) => !matches(p));
+    this.settings.favorites = this.settings.favorites.filter(
+      (f) => !(f.kind === "project" && matches(f.path))
+    );
+    for (const k of Object.keys(this.settings.projectMeta)) {
+      if (matches(k)) delete this.settings.projectMeta[k];
     }
   }
 
@@ -949,5 +1065,8 @@ export default class CheredPlugin extends Plugin implements CheredViewController
     this.settings.themeMode = next;
     await this.saveSettings(false);
     this.rerenderViews();
+    const label =
+      next === "auto" ? "авто (Obsidian)" : next === "dark" ? "тёмная" : "светлая";
+    new Notice(`Тема: ${label}.`);
   }
 }

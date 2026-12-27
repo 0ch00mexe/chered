@@ -165,12 +165,12 @@ export function parseTaskLine(
     }
   }
 
-  // Extract tags (skip tags inside [[wikilink#heading]])
-  const wikilinks: string[] = [];
-  body = body.replace(/\[\[[^\]]+\]\]/g, (wl) => {
-    const idx = wikilinks.length;
-    wikilinks.push(wl);
-    return `\uE000WL${idx}\uE001`;
+  // Extract tags (skip tags inside [[wikilink#heading]] and Markdown [text](url#anchor))
+  const protectedTokens: string[] = [];
+  body = body.replace(/\[\[[^\]]+\]\]|\[[^\]]+\]\([^)]+\)/g, (tok) => {
+    const idx = protectedTokens.length;
+    protectedTokens.push(tok);
+    return `\uE000PT${idx}\uE001`;
   });
 
   body = body.replace(/(^|\s)#([\p{L}\p{N}_/-]+)/gu, (full, prefix: string, tag: string) => {
@@ -182,7 +182,7 @@ export function parseTaskLine(
     return full;
   });
 
-  body = body.replace(/\uE000WL(\d+)\uE001/g, (_, i: string) => wikilinks[Number(i)] ?? "");
+  body = body.replace(/\uE000PT(\d+)\uE001/g, (_, i: string) => protectedTokens[Number(i)] ?? "");
 
   const title = body.replace(/\s+/g, " ").trim();
   const id = hashTaskKey(meta.filePath, meta.line, title);
