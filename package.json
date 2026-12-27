@@ -1,0 +1,36 @@
+{
+  "name": "chered",
+  "version": "2.1.0",
+  "description": "Черёд (Chered) — offline-first, privacy-focused task manager scoped to a dedicated Obsidian folder",
+  "main": "main.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/0ch00mexe/chered.git"
+  },
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "test": "vitest run",
+    "typecheck": "tsc -noEmit -skipLibCheck"
+  },
+  "keywords": [
+    "obsidian",
+    "obsidian-plugin",
+    "tasks",
+    "todo",
+    "kanban",
+    "pomodoro",
+    "offline-first",
+    "privacy"
+  ],
+  "author": "0ch00mexe",
+  "license": "MIT",
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "obsidian": "latest",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}

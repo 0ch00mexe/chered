@@ -1,0 +1,6 @@
+node_modules/
+main.js
+SHA256SUMS.txt
+*.log
+.DS_Store
+coverage/

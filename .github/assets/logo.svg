@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <rect width="256" height="256" rx="28" fill="#131416"/>
+  <rect x="8" y="8" width="240" height="240" rx="22" stroke="#2B2E33" stroke-width="2"/>
+
+  <!-- Geometric "Черёд" emblem: ordered sequence + cyclic cadence -->
+  <!-- Row 1: active completed mark -->
+  <rect x="48" y="58" width="28" height="28" rx="4" fill="#F2F2F4"/>
+  <path d="M55 72L60.5 77.5L70 66.5" stroke="#131416" stroke-width="3" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="92" y="68" width="116" height="8" rx="2" fill="#F2F2F4"/>
+
+  <!-- Row 2: current in-turn step -->
+  <rect x="48" y="114" width="28" height="28" rx="4" stroke="#F2F2F4" stroke-width="2.5"/>
+  <rect x="57" y="123" width="10" height="10" rx="1.5" fill="#F2F2F4"/>
+  <rect x="92" y="124" width="88" height="8" rx="2" fill="#A1A5AE"/>
+  <rect x="190" y="120" width="18" height="16" rx="2" stroke="#686C74" stroke-width="2"/>
+
+  <!-- Row 3: next in cycle -->
+  <rect x="48" y="170" width="28" height="28" rx="4" stroke="#686C74" stroke-width="2" stroke-dasharray="5 3"/>
+  <rect x="92" y="180" width="64" height="8" rx="2" fill="#686C74"/>
+
+  <!-- Cyclic cadence arc on bottom-right -->
+  <path d="M174 184H198C203.5 184 208 179.5 208 174V162" stroke="#F2F2F4" stroke-width="2.5" stroke-linecap="square"/>
+  <path d="M201 168L208 160L215 168" stroke="#F2F2F4" stroke-width="2.5" stroke-linecap="square" stroke-linejoin="miter"/>
+</svg>
