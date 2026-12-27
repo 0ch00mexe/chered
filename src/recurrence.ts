@@ -173,6 +173,62 @@ const RU_MONTH_GEN = [
   "декабря",
 ];
 
+/**
+ * Parse a Russian or English cardinal/ordinal word or digit (1..31, or -1 for "последн*").
+ * Handles all common Russian inflections: "третье", "третьего", "третьим", "3-е", "3-го",
+ * "двадцать пятого", "две", "пару", etc.
+ */
+export function parseRussianNumberWord(raw: string): number | null {
+  const s = raw.toLowerCase().trim().replace(/ё/g, "е").replace(/\s+/g, " ");
+  if (!s) return null;
+
+  // Digit or digit-ordinal: 3, 3-е, 3-го, 3-м, 15е, 21st
+  const dig = /^(\d{1,3})(?:-[а-я]+|[а-я]{1,3}|st|nd|rd|th)?$/i.exec(s);
+  if (dig) return Number(dig[1]);
+
+  if (/^(?:последн[а-я]*|last)$/.test(s)) return -1;
+
+  // Compound 21..31: "двадцать третье", "тридцать первого"
+  const comp = /^(двадцать|тридцать)\s+(.+)$/.exec(s);
+  if (comp) {
+    const tens = comp[1] === "двадцать" ? 20 : 30;
+    const ones = parseRussianNumberWord(comp[2]);
+    if (ones !== null && ones >= 1 && ones <= 9) {
+      return tens + ones;
+    }
+    return null;
+  }
+
+  const rules: Array<[RegExp, number]> = [
+    [/^(?:один|одна|одно|одну|одного|перв[а-я]*|first|one)$/, 1],
+    [/^(?:два|две|двух|пар[ауы]|втор[а-я]*|second|two|couple)$/, 2],
+    [/^(?:три|трех|трет[а-я]*|third|three)$/, 3],
+    [/^(?:четыре|четырех|четверт[а-я]*|fourth|four)$/, 4],
+    [/^(?:пять|пяти|пят[а-я]{1,3}|fifth|five)$/, 5],
+    [/^(?:шесть|шести|шест[а-я]{1,3}|sixth|six)$/, 6],
+    [/^(?:семь|семи|седьм[а-я]*|seventh|seven)$/, 7],
+    [/^(?:восемь|восьми|восьм[а-я]*|eighth|eight)$/, 8],
+    [/^(?:девять|девяти|девят[а-я]{1,3}|ninth|nine)$/, 9],
+    [/^(?:десять|десяти|десят[а-я]{1,3}|tenth|ten)$/, 10],
+    [/^(?:одиннадцат[а-я]*)$/, 11],
+    [/^(?:двенадцат[а-я]*)$/, 12],
+    [/^(?:тринадцат[а-я]*)$/, 13],
+    [/^(?:четырнадцат[а-я]*)$/, 14],
+    [/^(?:пятнадцат[а-я]*)$/, 15],
+    [/^(?:шестнадцат[а-я]*)$/, 16],
+    [/^(?:семнадцат[а-я]*)$/, 17],
+    [/^(?:восемнадцат[а-я]*)$/, 18],
+    [/^(?:девятнадцат[а-я]*)$/, 19],
+    [/^(?:двадцат[а-я]*)$/, 20],
+    [/^(?:тридцат[а-я]*)$/, 30],
+  ];
+
+  for (const [re, val] of rules) {
+    if (re.test(s)) return val;
+  }
+  return null;
+}
+
 export function parseWeekdayToken(token: string): number | null {
   const clean = token.toLowerCase().replace(/[.,;:!?]/g, "").trim();
   return WEEKDAY_MAP[clean] ?? null;
@@ -198,13 +254,9 @@ export function parseWeekdayList(fragment: string): number[] {
   return Array.from(result).sort((a, b) => a - b);
 }
 
-function parseOrdinal(token: string): number | null {
-  const t = token.toLowerCase().trim();
-  if (/^(1|1-?[йюе]|1st|перв[а-я]*|first)$/.test(t)) return 1;
-  if (/^(2|2-?[йюе]|2nd|втор[а-я]*|second)$/.test(t)) return 2;
-  if (/^(3|3-?[йюе]|3rd|трет[а-я]*|third)$/.test(t)) return 3;
-  if (/^(4|4-?[йюе]|4th|четв[её]рт[а-я]*|fourth)$/.test(t)) return 4;
-  if (/^(последн[а-я]*|last)$/.test(t)) return -1;
+function parseNthOrdinal(token: string): number | null {
+  const n = parseRussianNumberWord(token);
+  if (n === -1 || (n !== null && n >= 1 && n <= 4)) return n;
   return null;
 }
 
@@ -215,10 +267,11 @@ export function parseRecurrence(rawInput: string): RecurrenceRule | null {
   const trimmed = rawInput.trim();
   if (!trimmed) return null;
 
-  let text = trimmed.toLowerCase().replace(/\s+/g, " ");
+  let text = trimmed.toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ");
   let fromCompletion = false;
 
-  const compRe = /\s*(?:после выполнения|от выполнения|when done|after completion)\s*$/i;
+  const compRe =
+    /\s*(?:после выполнения|после завершения|от выполнения|с момента выполнения|when done|after completion)\s*$/i;
   if (compRe.test(text)) {
     fromCompletion = true;
     text = text.replace(compRe, "").trim();
@@ -226,33 +279,35 @@ export function parseRecurrence(rawInput: string): RecurrenceRule | null {
 
   // 1. Weekdays / Weekends
   if (
-    /^(?:каждый будний день|по будням|по рабочим дням|каждый рабочий день|every weekday|weekdays)$/.test(
+    /^(?:каждый будний(?: день)?|по будням|в будни|по рабочим дням|в рабочие дни|каждый рабочий день|every weekday|weekdays)$/.test(
       text
     )
   ) {
     return { frequency: "weekdays", interval: 1, fromCompletion, raw: trimmed };
   }
-  if (/^(?:по выходным|каждые выходные|every weekend|weekends)$/.test(text)) {
+  if (/^(?:по выходным|в выходные|каждые выходные|every weekend|weekends)$/.test(text)) {
     return { frequency: "weekends", interval: 1, fromCompletion, raw: trimmed };
   }
 
-  // 2. Daily
-  if (/^(?:каждый день|ежедневно|every day|daily)$/.test(text)) {
+  // 2. Daily & "через день" (every 2 days) & "раз в день"
+  if (/^(?:каждый день|ежедневно|раз в день|every day|daily)$/.test(text)) {
     return { frequency: "daily", interval: 1, fromCompletion, raw: trimmed };
   }
+  if (/^через день$/.test(text)) {
+    return { frequency: "daily", interval: 2, fromCompletion, raw: trimmed };
+  }
 
-  // 3. Every N days (including "через N дней после выполнения")
-  let m = /^(?:каждые|каждый|раз в|every|через)\s+(\d+)\s+(?:дн(?:ей|я)?|день|days?|d)$/.exec(
-    text
-  );
-  if (m) {
-    const interval = Math.max(1, Math.min(3650, Number(m[1])));
-    return { frequency: "daily", interval, fromCompletion, raw: trimmed };
+  // 3. Quarterly / semi-annual ("раз в квартал", "каждые полгода")
+  if (/^(?:каждый квартал|раз в квартал|ежеквартально|every quarter|quarterly)$/.test(text)) {
+    return { frequency: "monthly", interval: 3, fromCompletion, raw: trimmed };
+  }
+  if (/^(?:каждые полгода|раз в полгода|every half year)$/.test(text)) {
+    return { frequency: "monthly", interval: 6, fromCompletion, raw: trimmed };
   }
 
   // 4. Last day of month
   if (
-    /^(?:каждый последний день месяца|в последний день месяца|последний день месяца|every last day(?: of(?: the)? month)?)$/.test(
+    /^(?:каждый последний день месяца|в последний день(?: каждого)? месяца|последний день месяца|последнего числа каждого месяца|каждое последнее число(?: месяца)?|every last day(?: of(?: the)? month)?)$/.test(
       text
     )
   ) {
@@ -265,12 +320,59 @@ export function parseRecurrence(rawInput: string): RecurrenceRule | null {
     };
   }
 
-  // 5. Nth weekday of month: "каждый 2-й вторник месяца", "каждую последнюю пятницу месяца", "every 2nd tuesday of month"
-  m = /^(?:кажд(?:ый|ую|ое|ые)|в|every)\s+([1-4](?:-[йюе]|st|nd|rd|th)?|перв[а-я]*|втор[а-я]*|трет[а-я]*|четв[её]рт[а-я]*|последн[а-я]*|first|second|third|fourth|last)\s+([а-яёa-z]+)(?:\s+(?:месяца|каждого месяца|of(?:\s+the)?\s+month))?$/.exec(
-    text
-  );
+  // 5. First day of month ("каждый первый день месяца")
+  if (/^(?:каждый первый день месяца|в первый день(?: каждого)? месяца)$/.test(text)) {
+    return {
+      frequency: "monthly",
+      interval: 1,
+      dayOfMonth: 1,
+      fromCompletion,
+      raw: trimmed,
+    };
+  }
+
+  // 6. Monthly on Nth day WITHOUT requiring the word "месяц":
+  //    "каждое третье число", "каждое 3 число", "каждое 3-е число месяца",
+  //    "каждого 15 числа", "по 3-м числам", "по третьим числам", "3 числа каждого месяца",
+  //    "третьего числа каждого месяца", "каждое двадцать пятое число"
+  let m =
+    /^(?:кажд(?:ое|ого|ый|ую)|по)\s+(.+?)\s+числ(?:о|а|ам)(?:\s+(?:каждого\s+)?месяца)?$/.exec(
+      text
+    );
   if (m) {
-    const nth = parseOrdinal(m[1]);
+    const day = parseRussianNumberWord(m[1]);
+    if (day === -1 || (day !== null && day >= 1 && day <= 31)) {
+      return {
+        frequency: "monthly",
+        interval: 1,
+        dayOfMonth: day,
+        fromCompletion,
+        raw: trimmed,
+      };
+    }
+  }
+
+  m = /^(.+?)\s+числ(?:а|о)\s+(?:каждого|каждый)\s+месяц(?:а)?$/.exec(text);
+  if (m) {
+    const day = parseRussianNumberWord(m[1]);
+    if (day === -1 || (day !== null && day >= 1 && day <= 31)) {
+      return {
+        frequency: "monthly",
+        interval: 1,
+        dayOfMonth: day,
+        fromCompletion,
+        raw: trimmed,
+      };
+    }
+  }
+
+  // 7. Nth weekday of month: "каждый 2-й вторник месяца", "каждую последнюю пятницу", "every 2nd tuesday of month"
+  m =
+    /^(?:кажд(?:ый|ую|ое|ые)|в|every)\s+([1-4](?:-[йюе]|st|nd|rd|th)?|перв[а-я]*|втор[а-я]*|трет[а-я]*|четверт[а-я]*|последн[а-я]*|first|second|third|fourth|last)\s+([а-яa-z]+)(?:\s+(?:месяца|каждого месяца|of(?:\s+the)?\s+month))?$/.exec(
+      text
+    );
+  if (m) {
+    const nth = parseNthOrdinal(m[1]);
     const wd = parseWeekdayToken(m[2]);
     if (nth !== null && wd !== null) {
       return {
@@ -283,14 +385,17 @@ export function parseRecurrence(rawInput: string): RecurrenceRule | null {
     }
   }
 
-  // 6. Monthly on specific day: "каждый месяц 25 числа", "25 числа каждого месяца", "каждые 2 месяца 10 числа", "every month on the 15th"
-  m = /^(?:каждый месяц|ежемесячно|каждые\s+(\d+)\s+месяц(?:а|ев)?|every(?:\s+(\d+))?\s+months?(?:\s+on(?:\s+the)?)?)\s+(\d{1,2})(?:-?[а-я]*|st|nd|rd|th)?(?:\s+числа)?$/.exec(
-    text
-  );
+  // 8. Monthly on specific day with explicit month word:
+  //    "каждый месяц 25 числа", "раз в месяц 3 числа", "каждые 2 месяца 10 числа", "every month on the 15th"
+  m =
+    /^(?:каждый месяц|ежемесячно|раз в месяц|(?:каждые|раз в)\s+(.+?)\s+месяц(?:а|ев)?|every(?:\s+(\d+))?\s+months?(?:\s+on(?:\s+the)?)?)\s+(.+?)(?:\s+числ[ао])?$/.exec(
+      text
+    );
   if (m) {
-    const interval = Math.max(1, Math.min(120, Number(m[1] || m[2] || 1)));
-    const day = Number(m[3]);
-    if (day >= 1 && day <= 31) {
+    const intervalRaw = m[1] || m[2];
+    const interval = intervalRaw ? parseRussianNumberWord(intervalRaw) ?? 1 : 1;
+    const day = parseRussianNumberWord(m[3]);
+    if (day !== null && day >= 1 && day <= 31 && interval >= 1 && interval <= 120) {
       return {
         frequency: "monthly",
         interval,
@@ -300,13 +405,20 @@ export function parseRecurrence(rawInput: string): RecurrenceRule | null {
       };
     }
   }
-  m = /^(\d{1,2})(?:-?[а-я]*)?\s+числа\s+каждого\s+месяца$/.exec(text);
+
+  // 9. Yearly with specific date: "каждый год 15 марта", "ежегодно 1 января", "каждое 1 сентября", "раз в год 8 марта"
+  m =
+    /^(?:каждый год|ежегодно|раз в год|кажд(?:ое|ого)|every year(?:\s+on)?)\s+(.+?)\s+([а-яa-z]+)$/.exec(
+      text
+    );
   if (m) {
-    const day = Number(m[1]);
-    if (day >= 1 && day <= 31) {
+    const month = MONTH_MAP[m[2]];
+    const day = parseRussianNumberWord(m[1]);
+    if (month && day !== null && day >= 1 && day <= 31) {
       return {
-        frequency: "monthly",
+        frequency: "yearly",
         interval: 1,
+        month,
         dayOfMonth: day,
         fromCompletion,
         raw: trimmed,
@@ -314,14 +426,30 @@ export function parseRecurrence(rawInput: string): RecurrenceRule | null {
     }
   }
 
-  // 7. Weekly with interval + weekdays: "каждые 2 недели по пн и чт", "every 2 weeks on mon, thu"
-  m = /^(?:каждые|раз в|every)\s+(\d+)\s+(?:недел[ьию]?|weeks?|w)\s+(?:в|во|по|on)\s+(.+)$/.exec(
-    text
-  );
+  // 10. "через <weekday>" -> every 2 weeks on that weekday (e.g. "через понедельник", "через пятницу")
+  m = /^через\s+([а-яa-z]+)$/.exec(text);
   if (m) {
-    const interval = Math.max(1, Math.min(520, Number(m[1])));
+    const wd = parseWeekdayToken(m[1]);
+    if (wd !== null) {
+      return {
+        frequency: "weekly",
+        interval: 2,
+        weekdays: [wd],
+        fromCompletion,
+        raw: trimmed,
+      };
+    }
+  }
+
+  // 11. Weekly with interval + weekdays: "каждые 2 недели по пн и чт", "каждые две недели в среду", "через неделю по средам"
+  m =
+    /^(?:(?:каждые|раз в|every)\s+(.+?)\s+(?:недел[ьию]?|weeks?|w)|через неделю)\s+(?:в|во|по|on)\s+(.+)$/.exec(
+      text
+    );
+  if (m) {
+    const interval = m[1] ? parseRussianNumberWord(m[1]) : 2;
     const weekdays = parseWeekdayList(m[2]);
-    if (weekdays.length > 0) {
+    if (interval !== null && interval >= 1 && interval <= 520 && weekdays.length > 0) {
       return {
         frequency: "weekly",
         interval,
@@ -332,17 +460,29 @@ export function parseRecurrence(rawInput: string): RecurrenceRule | null {
     }
   }
 
-  // 8. Every N weeks / weekly
-  if (/^(?:каждую неделю|еженедельно|every week|weekly)$/.test(text)) {
-    return { frequency: "weekly", interval: 1, fromCompletion, raw: trimmed };
-  }
-  m = /^(?:каждые|раз в|every|через)\s+(\d+)\s+(?:недел[ьию]?|weeks?|w)$/.exec(text);
+  // 12. Every N days (digit OR Russian word number: "каждые 3 дня", "каждые два дня", "раз в три дня")
+  m =
+    /^(?:каждые|каждый|раз в|every|через)\s+(.+?)\s+(?:дн(?:ей|я)?|день|days?|d)$/.exec(text);
   if (m) {
-    const interval = Math.max(1, Math.min(520, Number(m[1])));
-    return { frequency: "weekly", interval, fromCompletion, raw: trimmed };
+    const interval = parseRussianNumberWord(m[1]);
+    if (interval !== null && interval >= 1 && interval <= 3650) {
+      return { frequency: "daily", interval, fromCompletion, raw: trimmed };
+    }
   }
 
-  // 9. Weekly on specific weekdays: "каждый пн, ср, пт", "по вторникам и четвергам", "every mon, wed"
+  // 13. Every N weeks / weekly / "раз в неделю" / "через неделю" (with fromCompletion or alone)
+  if (/^(?:каждую неделю|еженедельно|раз в неделю|every week|weekly)$/.test(text)) {
+    return { frequency: "weekly", interval: 1, fromCompletion, raw: trimmed };
+  }
+  m = /^(?:каждые|раз в|every|через)\s+(.+?)\s+(?:недел[ьию]?|weeks?|w)$/.exec(text);
+  if (m) {
+    const interval = parseRussianNumberWord(m[1]);
+    if (interval !== null && interval >= 1 && interval <= 520) {
+      return { frequency: "weekly", interval, fromCompletion, raw: trimmed };
+    }
+  }
+
+  // 14. Weekly on specific weekdays: "каждый пн, ср, пт", "по вторникам и четвергам", "every mon, wed"
   m = /^(?:кажд(?:ый|ую|ое|ые)|по|every(?:\s+week\s+on)?)\s+(.+)$/.exec(text);
   if (m) {
     const weekdays = parseWeekdayList(m[1]);
@@ -357,16 +497,19 @@ export function parseRecurrence(rawInput: string): RecurrenceRule | null {
     }
   }
 
-  // 10. Monthly simple / every N months
-  if (/^(?:каждый месяц|ежемесячно|every month|monthly)$/.test(text)) {
+  // 15. Monthly simple / every N months ("каждый месяц", "раз в месяц", "каждые три месяца")
+  if (/^(?:каждый месяц|ежемесячно|раз в месяц|every month|monthly)$/.test(text)) {
     return { frequency: "monthly", interval: 1, fromCompletion, raw: trimmed };
   }
-  m = /^(?:каждые|раз в|every|через)\s+(\d+)\s+(?:месяц(?:ев|а)?|months?|mo)$/.exec(text);
+  m = /^(?:каждые|раз в|every|через)\s+(.+?)\s+(?:месяц(?:ев|а)?|months?|mo)$/.exec(text);
   if (m) {
-    const interval = Math.max(1, Math.min(120, Number(m[1])));
-    return { frequency: "monthly", interval, fromCompletion, raw: trimmed };
+    const interval = parseRussianNumberWord(m[1]);
+    if (interval !== null && interval >= 1 && interval <= 120) {
+      return { frequency: "monthly", interval, fromCompletion, raw: trimmed };
+    }
   }
-  // "через месяц после выполнения"
+
+  // Completion-based singular: "через месяц после выполнения", "через неделю после выполнения"
   if (fromCompletion && /^через\s+(?:1\s+)?месяц$/.test(text)) {
     return { frequency: "monthly", interval: 1, fromCompletion: true, raw: trimmed };
   }
@@ -377,31 +520,16 @@ export function parseRecurrence(rawInput: string): RecurrenceRule | null {
     return { frequency: "daily", interval: 1, fromCompletion: true, raw: trimmed };
   }
 
-  // 11. Yearly with specific date: "каждый год 15 марта", "ежегодно 1 января"
-  m = /^(?:каждый год|ежегодно|every year(?:\s+on)?)\s+(\d{1,2})\s+([а-яёa-z]+)$/.exec(text);
-  if (m) {
-    const day = Number(m[1]);
-    const month = MONTH_MAP[m[2]];
-    if (month && day >= 1 && day <= 31) {
-      return {
-        frequency: "yearly",
-        interval: 1,
-        month,
-        dayOfMonth: day,
-        fromCompletion,
-        raw: trimmed,
-      };
-    }
-  }
-
-  // 12. Yearly simple / every N years
-  if (/^(?:каждый год|ежегодно|every year|yearly|annually)$/.test(text)) {
+  // 16. Yearly simple / every N years
+  if (/^(?:каждый год|ежегодно|раз в год|every year|yearly|annually)$/.test(text)) {
     return { frequency: "yearly", interval: 1, fromCompletion, raw: trimmed };
   }
-  m = /^(?:каждые|раз в|every|через)\s+(\d+)\s+(?:год(?:а)?|лет|years?|y)$/.exec(text);
+  m = /^(?:каждые|раз в|every|через)\s+(.+?)\s+(?:год(?:а)?|лет|years?|y)$/.exec(text);
   if (m) {
-    const interval = Math.max(1, Math.min(50, Number(m[1])));
-    return { frequency: "yearly", interval, fromCompletion, raw: trimmed };
+    const interval = parseRussianNumberWord(m[1]);
+    if (interval !== null && interval >= 1 && interval <= 50) {
+      return { frequency: "yearly", interval, fromCompletion, raw: trimmed };
+    }
   }
 
   return null;
@@ -415,9 +543,6 @@ function ruPlural(n: number, one: string, few: string, many: string): string {
   return many;
 }
 
-/**
- * Format RecurrenceRule into a clean, readable Russian string (used both for UI and Markdown storage).
- */
 export function formatRecurrenceRu(rule: RecurrenceRule): string {
   const suffix = rule.fromCompletion ? " после выполнения" : "";
 
@@ -457,9 +582,7 @@ export function formatRecurrenceRu(rule: RecurrenceRule): string {
     case "monthly": {
       if (rule.nthWeekday) {
         const ordLabel =
-          rule.nthWeekday.nth === -1
-            ? "последний"
-            : `${rule.nthWeekday.nth}-й`;
+          rule.nthWeekday.nth === -1 ? "последний" : `${rule.nthWeekday.nth}-й`;
         return `каждый ${ordLabel} ${RU_WEEKDAY_NOM[rule.nthWeekday.weekday]} месяца${suffix}`;
       }
       if (rule.dayOfMonth === -1) {
@@ -495,9 +618,6 @@ export function formatRecurrenceRu(rule: RecurrenceRule): string {
   }
 }
 
-/**
- * Find the date of the Nth weekday (1..4, or -1 for last) in a given (year, month0).
- */
 function getNthWeekdayInMonth(
   year: number,
   month0: number,
@@ -524,13 +644,9 @@ function getNthWeekdayInMonth(
       }
     }
   }
-  // Fallback (should not happen for nth 1..4)
   return new Date(year, month0, totalDays, 0, 0, 0, 0);
 }
 
-/**
- * Compute the next occurrence date (YYYY-MM-DD) strictly after the base date.
- */
 export function computeNextDueDate(
   rule: RecurrenceRule,
   currentDueDateISO: string | null,
@@ -566,12 +682,10 @@ export function computeNextDueDate(
       }
       const baseWd = getIsoWeekday(base);
       const sorted = [...rule.weekdays].sort((a, b) => a - b);
-      // Look for another matching weekday later in the same ISO week
       const laterInSameWeek = sorted.find((wd) => wd > baseWd);
       if (laterInSameWeek !== undefined) {
         return formatDateISO(addDays(base, laterInSameWeek - baseWd));
       }
-      // Jump to Monday of (currentWeek + interval weeks), then pick first weekday
       const mondayOfBaseWeek = addDays(base, -(baseWd - 1));
       const targetMonday = addDays(mondayOfBaseWeek, 7 * rule.interval);
       return formatDateISO(addDays(targetMonday, sorted[0] - 1));
@@ -647,10 +761,6 @@ export function computeNextDueDate(
   }
 }
 
-/**
- * When a user types a recurring task WITHOUT an explicit start date (e.g. "Зал каждый пн, ср, пт"),
- * infer the nearest valid initial due date >= today.
- */
 export function computeInitialDueDate(rule: RecurrenceRule, now: Date = new Date()): string {
   const today = startOfDay(now);
   const yesterday = addDays(today, -1);

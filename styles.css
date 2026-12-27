@@ -83,14 +83,14 @@
   box-sizing: border-box;
 }
 
-/* === Terminal Top Status Bar === */
+/* === Terminal Top Status Bar (left-aligned controls; right zone reserved for Obsidian/LiveSync sensors) === */
 .ch-term-bar {
   min-height: 40px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   flex-wrap: wrap;
-  padding: 4px 16px;
+  padding: 4px 140px 4px 14px;
   background: var(--ch-bg-subtle);
   border-bottom: 1px solid var(--ch-border-subtle);
   font-family: var(--ch-mono);
@@ -103,12 +103,34 @@
   letter-spacing: 0.06em;
 }
 
-.ch-term-left,
-.ch-term-right {
+.ch-term-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--ch-border-default);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.ch-term-left {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
+}
+
+.ch-term-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* Align LiveSync's top-right overlay cleanly inside our reserved terminal bar pocket */
+.workspace-leaf-content[data-type="chered-view"] .livesync-status {
+  padding-top: 8px !important;
+  padding-right: 14px !important;
+  pointer-events: none;
 }
 
 .ch-term-dots {
@@ -1596,8 +1618,15 @@
   }
 
   .ch-term-meta,
-  .ch-term-dots {
+  .ch-term-dots,
+  .ch-term-path,
+  .ch-term-ver,
+  .ch-term-sep {
     display: none;
+  }
+
+  .ch-term-bar {
+    padding: 6px 96px 6px 10px;
   }
 
   .ch-sidebar {

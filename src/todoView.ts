@@ -336,7 +336,11 @@ export class CheredView extends ItemView {
       attr: { title: `Песочница: ${this.controller.getRootFolder()}/ · 100% оффлайн` },
     });
 
-    const right = bar.createDiv({ cls: "ch-term-right" });
+    left.createSpan({ cls: "ch-term-sep" });
+
+    // Place controls on the LEFT/CENTER cluster so the top-right corner stays 100% free
+    // for Obsidian overlay sensors (e.g. Self-hosted LiveSync status icons)!
+    const right = left.createDiv({ cls: "ch-term-controls" });
 
     // Standalone Pomodoro toggle icon
     if (settings.enablePomodoro) {

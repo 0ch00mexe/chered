@@ -128,4 +128,70 @@ describe("Russian + English NLP Quick Input parser", () => {
     expect(r.dueDate).toBe("2026-12-27");
     expect(r.dueTime).toBe("19:30");
   });
+
+  it("parses everyday Russian ordinal monthly recurrences ('каждое третье число', 'по 15-м числам', 'каждое двадцать пятое число')", () => {
+    const r1 = parseQuickInput("Оплатить аренду каждое третье число в 10 утра напомнить за час", NOW);
+    expect(r1.title).toBe("Оплатить аренду");
+    expect(r1.dueDate).toBe("2027-01-03");
+    expect(r1.dueTime).toBe("10:00");
+    expect(r1.recurrence).toMatchObject({ frequency: "monthly", interval: 1, dayOfMonth: 3 });
+    expect(r1.reminders).toEqual([{ type: "relative", offsetMinutes: -60 }]);
+
+    const r2 = parseQuickInput("Оплачивать хостинг по 15-м числам", NOW);
+    expect(r2.title).toBe("Оплачивать хостинг");
+    expect(r2.recurrence).toMatchObject({ frequency: "monthly", interval: 1, dayOfMonth: 15 });
+    expect(r2.dueDate).toBe("2027-01-15");
+
+    const r3 = parseQuickInput("Снимать показания каждое двадцать пятое число", NOW);
+    expect(r3.title).toBe("Снимать показания");
+    expect(r3.recurrence).toMatchObject({ frequency: "monthly", interval: 1, dayOfMonth: 25 });
+
+    const r4 = parseQuickInput("Проверять выписку третьего числа каждого месяца", NOW);
+    expect(r4.title).toBe("Проверять выписку");
+    expect(r4.recurrence).toMatchObject({ frequency: "monthly", interval: 1, dayOfMonth: 3 });
+
+    const r5 = parseQuickInput("Каждое 3-е число проверять бэкапы", NOW);
+    expect(r5.title).toBe("проверять бэкапы");
+    expect(r5.recurrence).toMatchObject({ frequency: "monthly", interval: 1, dayOfMonth: 3 });
+  });
+
+  it("parses 'через день', quarterly/half-year, word intervals, natural 12h clock, and word reminders", () => {
+    const r1 = parseQuickInput("Поливать цветы через день после выполнения", NOW);
+    expect(r1.title).toBe("Поливать цветы");
+    expect(r1.recurrence).toMatchObject({ frequency: "daily", interval: 2, fromCompletion: true });
+
+    const r2 = parseQuickInput("Подать отчёт раз в квартал @Работа", NOW);
+    expect(r2.title).toBe("Подать отчёт");
+    expect(r2.recurrence).toMatchObject({ frequency: "monthly", interval: 3 });
+    expect(r2.projectHint).toBe("Работа");
+
+    const r3 = parseQuickInput("ТО авто каждые полгода", NOW);
+    expect(r3.recurrence).toMatchObject({ frequency: "monthly", interval: 6 });
+
+    const r4 = parseQuickInput("Выключить плиту через полчаса напомнить мне", NOW);
+    expect(r4.title).toBe("Выключить плиту");
+    expect(r4.dueDate).toBe("2026-12-26");
+    expect(r4.dueTime).toBe("14:30");
+    expect(r4.reminders).toEqual([{ type: "relative", offsetMinutes: 0 }]);
+
+    const r5 = parseQuickInput("Забрать посылку через пару дней в 7 вечера напомнить за полчаса", NOW);
+    expect(r5.title).toBe("Забрать посылку");
+    expect(r5.dueDate).toBe("2026-12-28");
+    expect(r5.dueTime).toBe("19:00");
+    expect(r5.reminders).toEqual([{ type: "relative", offsetMinutes: -30 }]);
+
+    const r6 = parseQuickInput("Оплатить ЖКХ 15-го числа в 3 дня напомнить за день", NOW);
+    expect(r6.title).toBe("Оплатить ЖКХ");
+    expect(r6.dueDate).toBe("2027-01-15");
+    expect(r6.dueTime).toBe("15:00");
+    expect(r6.reminders).toEqual([{ type: "relative", offsetMinutes: -1440 }]);
+
+    const r7 = parseQuickInput("Уборка каждые две недели по субботам", NOW);
+    expect(r7.title).toBe("Уборка");
+    expect(r7.recurrence).toMatchObject({ frequency: "weekly", interval: 2, weekdays: [6] });
+
+    const r8 = parseQuickInput("Продлить домен каждое 1 сентября", NOW);
+    expect(r8.title).toBe("Продлить домен");
+    expect(r8.recurrence).toMatchObject({ frequency: "yearly", interval: 1, month: 9, dayOfMonth: 1 });
+  });
 });
