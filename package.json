@@ -1,6 +1,6 @@
 {
   "name": "chered",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "description": "Черёд (Chered) — offline-first, privacy-focused task manager scoped to a dedicated Obsidian folder",
   "main": "main.js",
   "repository": {

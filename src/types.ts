@@ -117,8 +117,12 @@ export type NavTarget =
   | { kind: "filter"; filterId: string };
 
 export interface SnoozeEntry {
+  /** Unix timestamp ms when snoozed reminder should fire (0 = cleared tombstone) */
   untilMs: number;
-  filePath: string;
+  /** Timestamp ms when this snooze/clear was last written (for CRDT-style cross-device merge) */
+  updatedAtMs?: number;
+  /** Kept only locally; omitted from synced vault file for privacy */
+  filePath?: string;
 }
 
 export interface ReminderState {
@@ -154,6 +158,8 @@ export interface CheredSettings {
   defaultTimedReminderOffsetMin: number;
   defaultDateOnlyReminderTime: string;
   catchUpMissedReminders: boolean;
+  /** Sync dismissed/snoozed reminder hashes via `<rootFolder>/<archive>/_reminders.md` (zero plaintext titles) */
+  syncReminderStateAcrossDevices: boolean;
   reminderCheckIntervalSec: number;
   keepCompletedRecurrenceHistory: boolean;
   autoParseInlineMarkdown: boolean;
@@ -212,6 +218,7 @@ export const DEFAULT_SETTINGS: CheredSettings = {
   defaultTimedReminderOffsetMin: 0,
   defaultDateOnlyReminderTime: "",
   catchUpMissedReminders: true,
+  syncReminderStateAcrossDevices: true,
   reminderCheckIntervalSec: 30,
   keepCompletedRecurrenceHistory: true,
   autoParseInlineMarkdown: true,

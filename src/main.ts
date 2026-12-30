@@ -25,6 +25,7 @@ import {
   ReminderScheduler,
   TriggeredReminder,
   countUpcomingRemindersToday,
+  mergeReminderStates,
 } from "./reminderService";
 import {
   PomodoroPhase,
@@ -64,7 +65,8 @@ export default class CheredPlugin extends Plugin implements CheredViewController
     this.scheduler = new ReminderScheduler(
       () => this.cachedTasks,
       () => this.settings,
-      () => this.saveData(this.settings),
+      () => this.repo.readSyncedReminderState(),
+      () => this.persistReminderState(),
       (reminder) => this.handleTriggeredReminder(reminder)
     );
     this.pomodoro = new PomodoroService(
@@ -172,6 +174,12 @@ export default class CheredPlugin extends Plugin implements CheredViewController
 
     // Watch ONLY vault events strictly inside rootFolder
     const handleVaultEvent = (file: TAbstractFile, oldPath?: string) => {
+      const statePath = this.repo.getSyncedReminderStatePath();
+      if (file.path === statePath) {
+        // Silently absorb cross-device reminder state without re-rendering the whole UI
+        void this.syncRemoteReminderStateQuietly();
+        return;
+      }
       const relevant =
         this.repo.isManagedPath(file.path) ||
         (oldPath ? this.repo.isManagedPath(oldPath) : false);
@@ -697,10 +705,33 @@ export default class CheredPlugin extends Plugin implements CheredViewController
     await this.refreshAll();
   }
 
+  private async persistReminderState(): Promise<void> {
+    await this.saveData(this.settings);
+    if (this.settings.syncReminderStateAcrossDevices) {
+      try {
+        await this.repo.writeSyncedReminderState(this.settings.reminderState);
+      } catch {
+        // Never fail local reminder handling if vault write is momentarily locked
+      }
+    }
+  }
+
+  private async syncRemoteReminderStateQuietly(): Promise<void> {
+    if (!this.settings.syncReminderStateAcrossDevices) return;
+    const remote = await this.repo.readSyncedReminderState();
+    if (!remote) return;
+    const res = mergeReminderStates(this.settings.reminderState, remote);
+    if (res.localChanged) {
+      this.settings.reminderState = res.merged;
+      await this.saveData(this.settings);
+      this.updateStatusBar();
+    }
+  }
+
   async toggleTask(task: TaskItem): Promise<void> {
     const snap = await this.repo.snapshotFile(task.filePath);
     await this.repo.toggleTaskCompletion(task, new Date());
-    await this.scheduler.clearSnooze(task.id);
+    await this.scheduler.clearSnooze(task);
     await this.refreshAll();
 
     if (snap) {
@@ -725,13 +756,13 @@ export default class CheredPlugin extends Plugin implements CheredViewController
     }
   ): Promise<void> {
     await this.repo.updateTask(task, updated);
-    await this.scheduler.clearSnooze(task.id);
+    await this.scheduler.clearSnooze(task);
     await this.refreshAll();
   }
 
   async rescheduleTask(task: TaskItem, newDueDate: string | null): Promise<void> {
     await this.repo.rescheduleTask(task, newDueDate);
-    await this.scheduler.clearSnooze(task.id);
+    await this.scheduler.clearSnooze(task);
     await this.refreshAll();
   }
 
@@ -744,7 +775,7 @@ export default class CheredPlugin extends Plugin implements CheredViewController
 
     for (const task of tasks) {
       await this.repo.rescheduleTask(task, todayISO);
-      await this.scheduler.clearSnooze(task.id);
+      await this.scheduler.clearSnooze(task);
     }
     await this.refreshAll();
     const label = `Перенесено на сегодня: ${tasks.length}`;
@@ -795,7 +826,7 @@ export default class CheredPlugin extends Plugin implements CheredViewController
   async deleteTask(task: TaskItem): Promise<void> {
     const snap = await this.repo.snapshotFile(task.filePath);
     await this.repo.deleteTask(task);
-    await this.scheduler.clearSnooze(task.id);
+    await this.scheduler.clearSnooze(task);
     await this.refreshAll();
 
     if (snap) {

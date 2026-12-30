@@ -179,6 +179,27 @@ export function hashTaskKey(filePath: string, line: number, title: string): stri
 }
 
 /**
+ * Line-independent deterministic hash (filePath + normalized title) for reminder dedup & snooze
+ * so inserting/deleting lines above a task never causes an already-fired reminder to re-trigger,
+ * and PC + mobile always compute the exact same key.
+ */
+export function hashStableReminderKey(filePath: string, title: string): string {
+  const input = `${filePath.trim()}\u0000${title.trim().toLowerCase()}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + ((i * 31) & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const p1 = (h1 >>> 0).toString(16).padStart(8, "0");
+  const p2 = (h2 >>> 0).toString(16).padStart(8, "0");
+  return `r_${p1}${p2}`;
+}
+
+/**
  * Check if a task carries any user-configured sensitive tag.
  */
 export function hasSensitiveTag(taskTags: string[], sensitiveTags: string[]): boolean {

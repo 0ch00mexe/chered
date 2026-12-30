@@ -5,6 +5,7 @@ import {
   ProjectNode,
   RecurrenceRule,
   ReminderSpec,
+  ReminderState,
   TaskItem,
 } from "./types";
 import {
@@ -37,6 +38,11 @@ import { computeNextDueDate } from "./recurrence";
 import { addDays, diffCalendarDays, formatDateISO, parseDateISO } from "./dateUtils";
 import { isTaskOverdue } from "./filterEngine";
 import { FileSnapshot } from "./undoManager";
+import {
+  mergeReminderStates,
+  parseSyncedReminderState,
+  serializeSyncedReminderState,
+} from "./reminderService";
 
 export interface NewTaskPayload {
   title: string;
@@ -90,6 +96,44 @@ export class VaultTaskRepository {
   isArchivePath(path: string): boolean {
     const archiveRoot = this.getArchiveFolderPath();
     return path === archiveRoot || path.startsWith(`${archiveRoot}/`);
+  }
+
+  getSyncedReminderStatePath(): string {
+    const root = this.getRootFolder();
+    const archiveDir = this.getArchiveFolderPath();
+    return assertPathInsideRoot(`${archiveDir}/_reminders.md`, root, true);
+  }
+
+  async readSyncedReminderState(): Promise<ReminderState | null> {
+    const safePath = this.getSyncedReminderStatePath();
+    const file = this.app.vault.getAbstractFileByPath(safePath);
+    if (!(file instanceof TFile)) return null;
+    try {
+      const content = await this.app.vault.cachedRead(file);
+      return parseSyncedReminderState(content);
+    } catch {
+      return null;
+    }
+  }
+
+  async writeSyncedReminderState(localState: ReminderState): Promise<void> {
+    const archiveDir = this.getArchiveFolderPath();
+    const safePath = this.getSyncedReminderStatePath();
+    await this.ensureFolderRecursive(archiveDir);
+
+    const existing = this.app.vault.getAbstractFileByPath(safePath);
+    if (existing instanceof TFile) {
+      await this.app.vault.process(existing, (content) => {
+        const remote = parseSyncedReminderState(content);
+        const merged = remote
+          ? mergeReminderStates(localState, remote).merged
+          : localState;
+        const nextContent = serializeSyncedReminderState(merged);
+        return nextContent === content ? content : nextContent;
+      });
+    } else {
+      await this.app.vault.create(safePath, serializeSyncedReminderState(localState));
+    }
   }
 
   isManagedFile(file: TAbstractFile | null): file is TFile {
@@ -161,9 +205,10 @@ export class VaultTaskRepository {
     sectionsByFile: Map<string, string[]>;
   }> {
     const root = this.getRootFolder();
+    const reminderStatePath = this.getSyncedReminderStatePath();
     const files = this.app.vault
       .getMarkdownFiles()
-      .filter((f) => isPathInsideRoot(f.path, root))
+      .filter((f) => isPathInsideRoot(f.path, root) && f.path !== reminderStatePath)
       .sort((a, b) => a.path.localeCompare(b.path, "ru"));
 
     const allTasks: TaskItem[] = [];

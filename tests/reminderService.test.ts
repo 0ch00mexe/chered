@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildDesktopNotificationPayload,
   evaluateDueReminders,
+  getStableReminderKey,
+  mergeReminderStates,
+  parseSyncedReminderState,
+  serializeSyncedReminderState,
 } from "../src/reminderService";
 import { DEFAULT_SETTINGS, FolderTodoSettings, ReminderState, TaskItem } from "../src/types";
 
@@ -120,5 +124,43 @@ describe("reminderService", () => {
     const plainPayload = buildDesktopNotificationPayload(normalDue, unmaskedGlobal);
     expect(plainPayload.masked).toBe(false);
     expect(plainPayload.body).toBe("Секретная встреча");
+  });
+
+  it("uses line-independent stable keys and merges cross-device fired/snoozed state without leaking titles", () => {
+    const taskLine0 = makeTask({ id: "t_line0", line: 0, title: "Приватная встреча" });
+    const taskLine9 = makeTask({ id: "t_line9", line: 9, title: "Приватная встреча" });
+    expect(getStableReminderKey(taskLine0)).toBe(getStableReminderKey(taskLine9));
+
+    // Phone fires reminder at 14:46
+    const phoneState: ReminderState = { fired: {}, snoozed: {} };
+    const phoneDue = evaluateDueReminders(
+      [taskLine0],
+      settings,
+      phoneState,
+      new Date(2026, 11, 26, 14, 46)
+    );
+    expect(phoneDue).toHaveLength(1);
+    phoneState.fired[phoneDue[0].instanceKey] = new Date(2026, 11, 26, 14, 46).getTime();
+
+    // Serialize to synced Markdown file — MUST NOT contain plaintext task title or file path!
+    const md = serializeSyncedReminderState(phoneState);
+    expect(md).not.toContain("Приватная встреча");
+    expect(md).not.toContain("Inbox.md");
+
+    // PC wakes up at 15:30 with empty local state, pulls synced Markdown, merges
+    const parsedRemote = parseSyncedReminderState(md);
+    expect(parsedRemote).not.toBeNull();
+    const pcLocal: ReminderState = { fired: {}, snoozed: {} };
+    const { merged, localChanged } = mergeReminderStates(pcLocal, parsedRemote!);
+    expect(localChanged).toBe(true);
+
+    // Even if line shifted on PC, reminder MUST NOT fire again on PC!
+    const pcDue = evaluateDueReminders(
+      [taskLine9],
+      settings,
+      merged,
+      new Date(2026, 11, 26, 15, 30)
+    );
+    expect(pcDue).toHaveLength(0);
   });
 });

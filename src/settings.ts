@@ -306,6 +306,19 @@ export class CheredSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
+      .setName("Синхронизировать статус напоминаний между устройствами")
+      .setDesc(
+        "Сохраняет хеши просмотренных и отложенных напоминаний (без текстов задач) в _Archive/_reminders.md, чтобы уведомление, закрытое на телефоне, не повторялось на ПК."
+      )
+      .addToggle((toggle) => {
+        toggle.setValue(this.host.settings.syncReminderStateAcrossDevices);
+        toggle.onChange(async (v) => {
+          this.host.settings.syncReminderStateAcrossDevices = v;
+          await this.host.saveSettings(false);
+        });
+      });
+
+    new Setting(containerEl)
       .setName("Интервал проверки (сек.)")
       .setDesc("От 15 до 300 секунд.")
       .addText((text) => {
